@@ -25,8 +25,8 @@ SECRET_KEY = 'django-insecure-46es)*@d)c5!=%a5c21c$gvdpt69cj_7tuhe)l=ut+nog%8k6y
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
-
-ALLOWED_HOSTS = ['127.0.0.1', 'localhost']
+LOGIN_URL = '/login/'
+ALLOWED_HOSTS = ['*']
 
 # Application definition
 
@@ -40,20 +40,36 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'app.apps.AppConfig',
     'django.contrib.humanize',
+    'rest_framework',
+    'rest_framework.authtoken',
+    'corsheaders',
 ]
 
 MIDDLEWARE = [
+    'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
+    'app.custom_session_middleware.SeparateSessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+
 ]
 
 ROOT_URLCONF = 'websitebanhangpython.urls'
+CORS_ALLOW_ALL_ORIGINS = True
+CORS_ALLOW_CREDENTIALS = True
 
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': (
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
+    ),
+    'DEFAULT_PERMISSION_CLASSES': [
+        'rest_framework.permissions.IsAuthenticated',
+    ]
+}
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
@@ -65,6 +81,7 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'app.context_processors.unread_notification_count',
             ],
         },
     },
@@ -133,9 +150,9 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 JAZZMIN_SETTINGS = {
     "site_title": "Quản lý Website",
     "site_header": "Trang Quản Trị Website",
-    "site_brand": "MinhAnh Store",
+    "site_brand": "LAPTOP HUỲNH GIA",
     "welcome_sign": "Chào mừng đến với Admin",
-    "copyright": "© 2025 MinhAnh",
+    "copyright": "© 2025 lapthuynhgia",
     "search_model": ["app.Product", "app.Category"],
     "topmenu_links": [
         {"name": "Trang chủ", "url": "/", "new_window": True},
@@ -155,6 +172,6 @@ EMAIL_PORT = 587
 EMAIL_USE_TLS = True
 EMAIL_HOST_USER = '2124802010100@student.tdmu.edu.vn'
 EMAIL_HOST_PASSWORD = 'yewd djkt bidj gfoe'
-DEFAULT_FROM_EMAIL = 'MinhAnh Store <2124802010100@student.tdmu.edu.vn>'
+DEFAULT_FROM_EMAIL = ' HUỲNH GIA LAPTOP <2124802010100@student.tdmu.edu.vn>'
 # --------- KẾT THÚC JAZZMIN CONFIG -------------
 

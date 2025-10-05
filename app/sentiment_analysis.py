@@ -3,10 +3,7 @@ import math
 from collections import defaultdict, Counter # Counter để đếm tần suất
 import string
 
-# Bỏ dấu tiếng Việt (hàm này bạn có thể tìm và tích hợp, hoặc dùng cách đơn giản hơn)
-# Hoặc tạm thời chấp nhận việc so sánh có dấu.
-# Nếu không có hàm bỏ dấu tốt, có thể dẫn đến "tốt" và "tôt" là 2 từ khác nhau.
-# Dưới đây là một hàm đơn giản để loại bỏ dấu cơ bản (không hoàn hảo)
+
 def remove_vietnamese_diacritics(text):
     """
     Simplified function to remove Vietnamese diacritics.

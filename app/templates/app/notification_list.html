@@ -1,0 +1,17 @@
+{% extends "app/base.html" %}
+{% block main-content %}
+<div class="container mt-4">
+  <h2>Thông báo của bạn</h2>
+  <ul class="list-group">
+    {% for noti in notifications %}
+      <li class="list-group-item {% if not noti.is_read %}list-group-item-warning{% endif %}">
+        <strong>📢 {{ noti.title|default:"(Không có tiêu đề)" }}</strong><br>
+        {{ noti.message|default:"(Không có nội dung)" }}<br>
+        <small class="text-muted">{{ noti.created_at|timesince }} trước</small>
+      </li>
+    {% empty %}
+      <li class="list-group-item">Bạn chưa có thông báo nào.</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endblock %}

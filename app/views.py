@@ -1,6 +1,5 @@
-# store/views.py
 from django.shortcuts import render, redirect, get_object_or_404
-from django.http import HttpResponse, JsonResponse
+from django.http import HttpResponse, JsonResponse, FileResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.contrib.auth import authenticate, login, logout
 from django.contrib import messages
@@ -29,8 +28,8 @@ import random
 import string
 from .sentiment_analysis import sentiment_classifier
 from .inventory_forecast import forecast_demand_and_inventory, get_inventory_forecasts
-# Import các model
-from .models import Category, Product, Order, OrderItem, DonHang, DonHangItem, Review, Voucher, SearchHistory
+from .models import Category, Product, Order, OrderItem, DonHang, DonHangItem, Review, Voucher, SearchHistory, PasswordReset, User
+from django.utils.crypto import get_random_string
 from datetime import datetime
 import io
 from reportlab.pdfgen import canvas
@@ -38,50 +37,9 @@ from reportlab.lib.pagesizes import A4
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.units import cm
-from django.http import FileResponse
-
-# Initialize MobileNet V2 model
-model = mobilenet_v2(weights="IMAGENET1K_V1")
-model.eval()
-
-# Setup logging
-import logging
-logger = logging.getLogger(__name__)
-#------------------------------------------------#
-# store/views.py
-from django.shortcuts import render, redirect, get_object_or_404
-from django.http import HttpResponse, JsonResponse
-from django.views.decorators.csrf import csrf_exempt
-from django.contrib.auth import authenticate, login, logout
-from django.contrib import messages
-import requests
-import torchvision.transforms as transforms
-from PIL import Image
-import torch
-import numpy as np
-from django.core.files.storage import default_storage
-from django.conf import settings
-import os
-from torchvision.models import mobilenet_v2
-from .forms import CreateUserForm, ReviewForm
-from django.utils import timezone
-from datetime import timedelta
-from django.db.models import Sum, Count
-from django.contrib.admin.views.decorators import staff_member_required
-from decimal import Decimal
-import json
-from django.contrib.auth.decorators import login_required
-from django.db import connection
-from app.models import UserVoucher
-from django.db.models.functions import Lower
-from django.core.mail import send_mail
-import random
-import string
-from .sentiment_analysis import sentiment_classifier
-from .inventory_forecast import forecast_demand_and_inventory, get_inventory_forecasts
-# Import các model
-from .models import Category, Product, Order, OrderItem, DonHang, DonHangItem, Review, Voucher, SearchHistory
-
+from .forms import ProductUploadForm
+from django.core.paginator import Paginator
+from .models import Notification
 # Initialize MobileNet V2 model
 model = mobilenet_v2(weights="IMAGENET1K_V1")
 model.eval()
@@ -90,7 +48,6 @@ model.eval()
 import logging
 logger = logging.getLogger(__name__)
 
-#------------------------------------------------#
 def preprocess_image(image_path):
     transform = transforms.Compose([
         transforms.Resize((224, 224)),
@@ -104,7 +61,6 @@ def preprocess_image(image_path):
         logger.error(f"Error preprocessing image {image_path}: {str(e)}")
         return None
 
-#------------------------------------------------#
 def extract_features(image):
     if isinstance(image, str):
         if not os.path.exists(image):
@@ -127,7 +83,6 @@ def extract_features(image):
         logger.error(f"Error extracting features: {str(e)}")
         return None
 
-#------------------------------------------------#
 def upload_image(request):
     if request.method == "POST" and request.FILES.get("image"):
         image = request.FILES["image"]
@@ -145,7 +100,6 @@ def upload_image(request):
 
     return JsonResponse({"error": "Không có ảnh tải lên"}, status=400)
 
-#------------------------------------------------#
 def custom_cosine_similarity(vec1, vec2):
     try:
         dot_product = sum(v1 * v2 for v1, v2 in zip(vec1, vec2))
@@ -158,9 +112,7 @@ def custom_cosine_similarity(vec1, vec2):
         logger.error(f"Error calculating cosine similarity: {str(e)}")
         return 0.0
 
-#------------------------------------------------#
 def generate_product_features(product):
-    """Generate and save feature vector for a product's image."""
     if not product.image or not product.image.path:
         logger.warning(f"Product {product.id} has no image")
         return None
@@ -175,7 +127,6 @@ def generate_product_features(product):
         logger.error(f"Failed to extract features for product {product.id}")
         return None
 
-    # Save features to a .npy file
     feature_dir = os.path.join(settings.MEDIA_ROOT, "product_features")
     os.makedirs(feature_dir, exist_ok=True)
     feature_path = os.path.join(feature_dir, f"product_{product.id}_features.npy")
@@ -190,7 +141,6 @@ def generate_product_features(product):
         logger.error(f"Error saving features for product {product.id}: {str(e)}")
         return None
 
-#------------------------------------------------#
 def search_image(request):
     if request.method == "POST" and request.FILES.get("query_image"):
         image_file = request.FILES["query_image"]
@@ -211,7 +161,6 @@ def search_image(request):
                 "cartItems": get_cart_items(request)
             })
 
-        # Save search history
         try:
             SearchHistory.objects.create(
                 user=request.user if request.user.is_authenticated else None,
@@ -223,7 +172,6 @@ def search_image(request):
         except Exception as e:
             logger.error(f"Error saving search history: {str(e)}")
 
-        # Get products with valid feature paths
         products = Product.objects.exclude(feature_path__isnull=True).exclude(feature_path="")
         results = []
 
@@ -240,9 +188,8 @@ def search_image(request):
                 logger.error(f"Error processing features for product {product.id}: {str(e)}")
                 continue
 
-        # Sort results by similarity
         results.sort(key=lambda x: x[1], reverse=True)
-        top_results = [item[0] for item in results[:5]]  # Increased to 5 for better results
+        top_results = [item[0] for item in results[:5]]
         categories = Category.objects.filter(is_sub=False)
 
         return render(request, "app/search_results.html", {
@@ -254,7 +201,6 @@ def search_image(request):
 
     return render(request, "app/search.html", {"cartItems": get_cart_items(request)})
 
-#------------------------------------------------#
 def search(request):
     searched = None
     matched_products = []
@@ -264,7 +210,6 @@ def search(request):
         if searched:
             matched_products = Product.objects.filter(name__icontains=searched)
 
-            # Save search history (keyword search)
             try:
                 SearchHistory.objects.create(
                     user=request.user if request.user.is_authenticated else None,
@@ -294,7 +239,6 @@ def search(request):
                 "cartItems": get_cart_items(request)
             })
 
-        # Save search history (image search)
         try:
             SearchHistory.objects.create(
                 user=request.user if request.user.is_authenticated else None,
@@ -323,7 +267,7 @@ def search(request):
                 continue
 
         similarities.sort(key=lambda x: x[1], reverse=True)
-        matched_products = [p[0] for p in similarities[:5]]  # Increased to 5 for better results
+        matched_products = [p[0] for p in similarities[:4]]
 
     return render(request, "app/search_results.html", {
         "searched": searched,
@@ -331,12 +275,11 @@ def search(request):
         "cartItems": get_cart_items(request)
     })
 
-#------------------------------------------------#
 def about(request):
     categoryies = Category.objects.filter(is_sub=False)
     cartItems = get_cart_items(request)
     return render(request, 'app/about.html', {'categoryies': categoryies, 'cartItems': cartItems})
-#------------------------------------------------#
+
 def detail(request):
     if request.user.is_authenticated:
         customer = request.user
@@ -352,7 +295,7 @@ def detail(request):
     categoryies = Category.objects.filter(is_sub=False)
     context = {'items': items, 'order': order, 'cartItems': cartItems, 'categoryies': categoryies, 'products': products}
     return render(request, 'app/detail.html', context)
-#------------------------------------------------#
+
 def category(request):
     categoryies = Category.objects.filter(is_sub=False)
     active_category = request.GET.get('category', '')
@@ -363,35 +306,26 @@ def category(request):
     cartItems = get_cart_items(request)
     context = {'categoryies': categoryies, 'products': products, 'active_category': active_category, 'cartItems': cartItems}
     return render(request, 'app/category.html', context)
-#------------------------------------------------#
 
-#------------------------------------------------#
 def get_cart_items(request):
     if request.user.is_authenticated:
         order, _ = Order.objects.get_or_create(customer=request.user, complete=False)
         return order.get_cart_items
     return 0
-#------------------------------------------------#
+
 def register(request):
     form = CreateUserForm()
     if request.method == "POST":
-        # Kiểm tra xem có mã xác minh được gửi chưa
         if 'verification_code' not in request.session:
             form = CreateUserForm(request.POST)
             if form.is_valid():
-                # Tạo mã xác minh ngẫu nhiên (6 chữ số)
                 verification_code = ''.join(random.choices(string.digits, k=6))
-
-                # Lưu dữ liệu form và mã xác minh vào session
                 request.session['temp_user_data'] = request.POST
                 request.session['verification_code'] = verification_code
-
-                # Gửi email chứa mã xác minh
                 subject = 'Xác nhận đăng ký tài khoản'
                 message = f'Mã xác minh của bạn là: {verification_code}\nVui lòng nhập mã này để hoàn tất đăng ký.'
                 from_email = settings.DEFAULT_FROM_EMAIL
                 recipient_list = [form.cleaned_data['email']]
-
                 try:
                     send_mail(subject, message, from_email, recipient_list)
                     messages.success(request, 'Mã xác minh đã được gửi đến email của bạn. Vui lòng nhập mã để hoàn tất!')
@@ -400,28 +334,23 @@ def register(request):
                     messages.error(request, f'Có lỗi khi gửi email: {str(e)}')
                     return render(request, 'app/register.html', {'form': form})
         else:
-            # Xử lý xác minh mã
             entered_code = request.POST.get('verification_code')
             stored_code = request.session.get('verification_code')
-
             if entered_code == stored_code:
-                # Mã đúng, tạo tài khoản
                 temp_data = request.session.get('temp_user_data')
                 form = CreateUserForm(temp_data)
                 if form.is_valid():
                     user = form.save()
                     messages.success(request, 'Đăng ký thành công! Vui lòng đăng nhập.')
-                    # Xóa dữ liệu tạm trong session
                     del request.session['temp_user_data']
                     del request.session['verification_code']
                     return redirect('login')
             else:
                 messages.error(request, 'Mã xác minh không đúng. Vui lòng thử lại!')
                 return render(request, 'app/register.html', {'form': form, 'show_verification': True})
-
     context = {'form': form}
     return render(request, 'app/register.html', context)
-#------------------------------------------------#
+
 def loginPage(request):
     if request.user.is_authenticated:
         return redirect('home')
@@ -433,15 +362,65 @@ def loginPage(request):
             login(request, user)
             return redirect('home')
         else:
-            messages.info(request, 'user or password not correct!')
+            messages.error(request, 'Tên người dùng hoặc mật khẩu không đúng!')
     context = {}
     return render(request, 'app/login.html', context)
-#------------------------------------------------#
+
+def forgotPassword(request):
+    if request.method == "POST":
+        email = request.POST.get('email')
+        try:
+            user = User.objects.get(email=email)
+            reset_code = get_random_string(length=6, allowed_chars='0123456789')
+            expires_at = timezone.now() + timedelta(minutes=30)
+            PasswordReset.objects.create(
+                user=user,
+                reset_code=reset_code,
+                expires_at=expires_at
+            )
+            subject = 'Đặt Lại Mật Khẩu'
+            message = f'Mã đặt lại mật khẩu của bạn là: {reset_code}\nMã này có hiệu lực trong 30 phút.'
+            send_mail(
+                subject,
+                message,
+                settings.DEFAULT_FROM_EMAIL,
+                [email],
+                fail_silently=False,
+            )
+            messages.success(request, 'Mã đặt lại đã được gửi đến email của bạn.')
+            return redirect('reset_password')
+        except User.DoesNotExist:
+            messages.error(request, 'Không tìm thấy người dùng với địa chỉ email này.')
+    return render(request, 'app/forgot_password.html', {})
+
+def resetPassword(request):
+    if request.method == "POST":
+        code = request.POST.get('code')
+        new_password = request.POST.get('new_password')
+        confirm_password = request.POST.get('confirm_password')
+        try:
+            reset_record = PasswordReset.objects.filter(
+                reset_code=code,
+                expires_at__gt=timezone.now()
+            ).latest('created_at')
+            if new_password != confirm_password:
+                messages.error(request, 'Mật khẩu không khớp.')
+                return render(request, 'app/reset_password.html', {})
+            user = reset_record.user
+            user.set_password(new_password)
+            user.save()
+            PasswordReset.objects.filter(user=user).delete()
+            messages.success(request, 'Mật khẩu đã được đặt lại thành công.')
+            return redirect('login')
+        except PasswordReset.DoesNotExist:
+            messages.error(request, 'Mã đặt lại không hợp lệ hoặc đã hết hạn.')
+            return render(request, 'app/reset_password.html', {})
+    return render(request, 'app/reset_password.html', {})
+
 def logoutPage(request):
     logout(request)
     return redirect('login')
 
-#------------------------------------------------#
 def home(request):
     if request.user.is_authenticated:
         customer = request.user
@@ -454,14 +433,17 @@ def home(request):
         cartItems = order['get_cart_items']
 
     categoryies = Category.objects.filter(is_sub=False)
-    products = Product.objects.all()
+    product_list = Product.objects.all()
 
-    # Log products with missing images
+    paginator = Paginator(product_list, 12)
+    page_number = request.GET.get('page')
+    page_obj = paginator.get_page(page_number)
+    products = page_obj.object_list
+
     for product in products:
         if not product.image:
             logger.warning(f"Product {product.name} (ID: {product.id}) has no image.")
 
-    # ----------- XỬ LÝ GỢI Ý SẢN PHẨM DỰA TRÊN LỊCH SỬ MUA -----------
     order_items = DonHangItem.objects.all()
     product_customer_count = {}
     for item in order_items:
@@ -476,7 +458,7 @@ def home(request):
     top_product_ids = [pid for pid, _ in product_purchase_counts[:5]]
 
     product_vectors = {}
-    for product in products:
+    for product in product_list:
         vector = [
             product.price / 100,
             len(product.reviews.all()) / 5.0,
@@ -501,12 +483,10 @@ def home(request):
         reverse=True
     )
 
-    # Log recommended products with missing images
     for product in recommended_products:
         if not product.image:
             logger.warning(f"Recommended Product {product.name} (ID: {product.id}) has no image.")
 
-    # ----------- TÌM SẢN PHẨM ĐƯỢC TÌM KIẾM NHIỀU NHẤT -----------
     most_searched_product = None
     most_searched_keyword = SearchHistory.objects.values('keyword') \
         .annotate(search_count=Count('keyword'), normalized_keyword=Lower('keyword')) \
@@ -531,10 +511,12 @@ def home(request):
         'cartItems': cartItems,
         'recommended_products': recommended_products,
         'most_searched_product': most_searched_product,
+        'page_obj': page_obj,
+        'is_paginated': page_obj.has_other_pages(),
     }
 
     return render(request, 'app/home.html', context)
-#------------------------------------------------#
+
 def cart(request):
     if request.user.is_authenticated:
         customer = request.user
@@ -542,19 +524,18 @@ def cart(request):
         items = order.orderitem_set.all()
         cartItems = order.get_cart_items
 
-        # Lấy danh sách sản phẩm đã mua với thông tin chi tiết
         order_items = DonHangItem.objects.filter(don_hang__customer=customer, don_hang__payment_status='PAID').select_related('product', 'don_hang')
         purchased_products = []
         for item in order_items:
             product_info = item.product if item.product else None
             purchased_products.append({
-                'id': item.product.id if item.product else None,  # Safe access
+                'id': item.product.id if item.product else None,
                 'name': item.ten_san_pham or (item.product.name if item.product else "Sản phẩm không xác định"),
                 'image_url': item.product.ImageURL if item.product and item.product.image else '/static/app/images/default.jpg',
                 'price': item.price,
                 'created_at': item.don_hang.created_at
             })
-        purchased_products = list({v['id']: v for v in purchased_products if v['id']}.values())  # Loại bỏ trùng lặp, chỉ giữ các item có id
+        purchased_products = list({v['id']: v for v in purchased_products if v['id']}.values())
     else:
         items = []
         order = {'get_cart_items': 0, 'get_cart_total': 0}
@@ -570,7 +551,7 @@ def cart(request):
         'purchased_products': purchased_products
     }
     return render(request, 'app/cart.html', context)
-#------------------------------------------------#
+
 def checkout(request):
     if request.method == 'POST':
         full_name = request.POST.get('name')
@@ -604,7 +585,6 @@ def checkout(request):
             messages.error(request, "Vui lòng đăng nhập để thanh toán!")
             return redirect('login')
 
-        # Check stock availability before proceeding
         for item in items:
             product = item.Product
             if product.stock < item.quantity:
@@ -655,7 +635,6 @@ def checkout(request):
             don_hang.save()
 
         for item in items:
-            # Create DonHangItem
             DonHangItem.objects.create(
                 don_hang=don_hang,
                 product=item.Product,
@@ -663,10 +642,9 @@ def checkout(request):
                 price=Decimal(str(item.Product.price)),
                 ten_san_pham=item.Product.name
             )
-            # Update product stock
             product = item.Product
             product.stock -= item.quantity
-            if product.stock < 0:  # Safety check to prevent negative stock
+            if product.stock < 0:
                 product.stock = 0
             product.save()
             logger.info(f"Updated stock for Product ID {product.id}: New stock = {product.stock}")
@@ -680,7 +658,6 @@ def checkout(request):
         don_hang.payment_status = 'PAID'
         don_hang.save()
 
-        # Gửi email thông báo thanh toán
         send_payment_confirmation_email(don_hang, items, discount_applied, applied_voucher)
 
         cartItems = get_cart_items(request)
@@ -693,7 +670,6 @@ def checkout(request):
             'discount': discount_applied
         })
 
-    # Phần còn lại của hàm checkout (xử lý GET) giữ nguyên
     if request.user.is_authenticated:
         customer = request.user
         order, created = Order.objects.get_or_create(customer=customer, complete=False)
@@ -706,7 +682,7 @@ def checkout(request):
     categoryies = Category.objects.filter(is_sub=False)
     context = {'items': items, 'order': order, 'cartItems': cartItems, 'categoryies': categoryies}
     return render(request, 'app/checkout.html', context)
-#------------------------------------------------#
+
 def my_orders(request):
     orders = DonHang.objects.filter(customer=request.user).order_by('-created_at')
     orders_data = []
@@ -723,7 +699,7 @@ def my_orders(request):
         'cartItems': cartItems
     }
     return render(request, 'app/my_orders.html', context)
-#------------------------------------------------#
+
 @login_required
 def updateItem(request):
     if request.method == "POST":
@@ -760,20 +736,18 @@ def updateItem(request):
         return JsonResponse({"message": "Cập nhật thành công", "quantity": orderItem.quantity}, safe=False)
 
     return JsonResponse({"error": "Chỉ hỗ trợ phương thức POST"}, status=405)
-#------------------------------------------------#
+
 def lien_he(request):
     categoryies = Category.objects.filter(is_sub=False)
     cartItems = get_cart_items(request)
     return render(request, 'app/lien_he.html', {'categoryies': categoryies, 'cartItems': cartItems})
-#------------------------------------------------#
+
 def product_detail(request, slug):
     product = get_object_or_404(Product, slug=slug)
-    reviews = product.reviews.all().order_by('-created_at') # Sắp xếp mới nhất lên đầu
+    reviews = product.reviews.all().order_by('-created_at')
 
-    # --- Cập nhật SearchHistory giữ nguyên ---
     query = request.GET.get('q', '').strip()
     if query and request.user.is_authenticated:
-        # Logic cập nhật SearchHistory giữ nguyên
         pass
 
     if request.method == 'POST':
@@ -781,57 +755,40 @@ def product_detail(request, slug):
             messages.error(request, "Bạn cần đăng nhập để đánh giá sản phẩm!")
             return redirect('login')
 
-        # Kiểm tra xem người dùng đã mua sản phẩm này chưa (Logic này cần hoàn thiện)
-        # Ví dụ: đã_mua = DonHangItem.objects.filter(don_hang__customer=request.user, product=product, don_hang__payment_status='PAID').exists()
-        # if not đã_mua:
-        #    messages.error(request, "Bạn chỉ có thể đánh giá sản phẩm đã mua.")
-        #    return redirect('product_detail', slug=slug)
-
-        # Kiểm tra xem người dùng đã đánh giá sản phẩm này chưa
         existing_review = Review.objects.filter(product=product, user=request.user).first()
         if existing_review:
-             messages.warning(request, "Bạn đã đánh giá sản phẩm này rồi.")
-             form = ReviewForm(instance=existing_review) # Hiển thị lại form với đánh giá cũ nếu muốn cho sửa
-             # return redirect('product_detail', slug=slug) # Hoặc redirect nếu không cho sửa
+            messages.warning(request, "Bạn đã đánh giá sản phẩm này rồi.")
+            form = ReviewForm(instance=existing_review)
         else:
             form = ReviewForm(request.POST)
             if form.is_valid():
                 review = form.save(commit=False)
                 review.product = product
                 review.user = request.user
-
-                # ---- NEW: Sentiment Analysis ----
                 try:
-                    # Sử dụng classifier đã import
                     comment_text = review.comment
                     predicted_sentiment = sentiment_classifier.predict(comment_text)
-                    review.sentiment = predicted_sentiment # Gán kết quả vào trường sentiment
+                    review.sentiment = predicted_sentiment
                     logger.info(f"Sentiment for review (User: {review.user.username}, Product: {product.id}) : {predicted_sentiment}")
                 except Exception as e:
-                    # Ghi log lỗi nếu có vấn đề trong quá trình phân tích
                     logger.error(f"Sentiment analysis error for review (User: {review.user.username}, Product: {product.id}): {e}")
-                    review.sentiment = None # Để trống nếu có lỗi
-                # --------------------------------
-
-                review.save() # Lưu review vào database
+                    review.sentiment = None
+                review.save()
                 messages.success(request, "Đánh giá của bạn đã được gửi và phân tích!")
                 return redirect('product_detail', slug=slug)
             else:
-                # NEW: Thông báo lỗi validation nếu form không hợp lệ
                 messages.error(request, "Thông tin đánh giá không hợp lệ. Vui lòng kiểm tra lại.")
-    else: # GET request
+    else:
         if request.user.is_authenticated:
-             existing_review = Review.objects.filter(product=product, user=request.user).first()
-             if existing_review:
-                 form = ReviewForm(instance=existing_review) # Nếu đã đánh giá, hiển thị form với dữ liệu cũ
-                 messages.info(request, "Bạn đã đánh giá sản phẩm này. Bạn có thể chỉnh sửa nếu muốn.")
-             else:
-                 form = ReviewForm() # Form mới
+            existing_review = Review.objects.filter(product=product, user=request.user).first()
+            if existing_review:
+                form = ReviewForm(instance=existing_review)
+                messages.info(request, "Bạn đã đánh giá sản phẩm này. Bạn có thể chỉnh sửa nếu muốn.")
+            else:
+                form = ReviewForm()
         else:
-            form = ReviewForm() # Form mới cho khách
+            form = ReviewForm()
 
-
-    # NEW: Tính toán tóm tắt đánh giá để truyền ra template
     review_summary = product.sentiment_counts
     average_rating = product.average_rating
 
@@ -840,12 +797,11 @@ def product_detail(request, slug):
         'reviews': reviews,
         'form': form,
         'cartItems': get_cart_items(request),
-        'review_summary': review_summary, # Truyền tóm tắt sentiment
-        'average_rating': average_rating, # Truyền rating trung bình
+        'review_summary': review_summary,
+        'average_rating': average_rating,
     }
 
     return render(request, 'app/product_detail.html', context)
-#------------------------------------------------#
 
 @staff_member_required
 def dashboard(request):
@@ -885,7 +841,6 @@ def dashboard(request):
     forecasts = get_inventory_forecasts(days=days)
     alerts = [f for f in forecasts if f['alert']]
 
-    # Debug print to confirm orders
     print("Rendering dashboard with orders:", list(orders))
 
     return render(request, 'admin/custom_dashboard.html', {
@@ -909,7 +864,7 @@ def dashboard_data(request):
                 'order_count': 0,
                 'total_revenue': 0,
                 'top_products': [],
-                'orders': [],  # Add orders to the response
+                'orders': [],
             })
 
         days = int(days)
@@ -948,7 +903,6 @@ def dashboard_data(request):
                     'sold': item['sold']
                 })
 
-        # Serialize orders for JSON response
         orders_list = [
             {
                 'id': order.id,
@@ -963,11 +917,11 @@ def dashboard_data(request):
             'order_count': order_count,
             'total_revenue': float(total_revenue),
             'top_products': top_products_list,
-            'orders': orders_list,  # Include orders in the response
+            'orders': orders_list,
         })
     except Exception as e:
         return JsonResponse({'error': str(e)}, status=500)
-#------------------------------------------------#
+
 @login_required
 def voucher_list(request):
     vouchers = Voucher.objects.filter(is_active=True, valid_from__lte=timezone.now(), valid_until__gte=timezone.now())
@@ -988,7 +942,7 @@ def voucher_list(request):
         'cartItems': get_cart_items(request)
     }
     return render(request, 'app/voucher_list.html', context)
-#------------------------------------------------#
+
 @login_required
 def user_profile(request):
     search_history = SearchHistory.objects.filter(user=request.user).order_by('-searched_at')[:10]
@@ -997,7 +951,7 @@ def user_profile(request):
         'cartItems': get_cart_items(request)
     }
     return render(request, 'app/user_profile.html', context)
-#------------------------------------------------#
+
 def send_payment_confirmation_email(don_hang, items, discount_applied, applied_voucher):
     subject = 'Xác Nhận Thanh Toán Thành Công'
     item_details = "\n".join([f"- {item.Product.name} (Số lượng: {item.quantity}, Giá: {item.Product.price} VND)" for item in items])
@@ -1030,7 +984,7 @@ def send_payment_confirmation_email(don_hang, items, discount_applied, applied_v
         logger.info(f"Email thông báo thanh toán đã gửi đến {don_hang.email} cho đơn hàng {don_hang.id}")
     except Exception as e:
         logger.error(f"Lỗi khi gửi email thông báo thanh toán cho đơn hàng {don_hang.id}: {str(e)}")
-#------------------------------------------------#
+
 @staff_member_required
 def inventory_forecast(request):
     days = request.GET.get('days', 7)
@@ -1040,9 +994,8 @@ def inventory_forecast(request):
         days = 7
 
     forecasts = get_inventory_forecasts(days=days)
-    alerts = [f for f in forecasts if f['alert']]  # Thu thập thông báo
+    alerts = [f for f in forecasts if f['alert']]
 
-    # Tính toán số liệu thống kê
     total_products = len(forecasts)
     avg_current_stock = sum(f['current_stock'] for f in forecasts) / total_products if total_products > 0 else 0
     avg_predicted_demand = sum(f['predicted_demand'] for f in forecasts) / total_products if total_products > 0 else 0
@@ -1070,35 +1023,29 @@ def inventory_forecast_data(request):
         })
     except Exception as e:
         return JsonResponse({'error': str(e)}, status=500)
-#------------------------------------------------#
+
 def user_info(request):
     user_id = request.GET.get('userId')
     timestamp = request.GET.get('timestamp')
 
-    # Kiểm tra timestamp hợp lệ (5 phút)
     try:
         timestamp = int(timestamp)
-        current_time = int(datetime.now().timestamp() * 1000)  # Chuyển sang milliseconds
-        if current_time - timestamp > 5 * 60 * 1000:  # 5 phút
+        current_time = int(datetime.now().timestamp() * 1000)
+        if current_time - timestamp > 5 * 60 * 1000:
             return HttpResponse('<h2>Mã QR đã hết hạn!</h2>')
     except (TypeError, ValueError):
         return HttpResponse('<h2>Mã QR không hợp lệ!</h2>')
 
-    # Kiểm tra user_id
     if not user_id or user_id != str(request.user.id):
         return HttpResponse('<h2>Không có quyền truy cập thông tin này!</h2>')
 
-    # Lấy thông tin người dùng
     user = request.user
     if not user.is_authenticated:
         return redirect('login')
 
-    # Lấy danh sách đơn hàng
     orders = DonHang.objects.filter(customer=user, payment_status='PAID').order_by('-created_at')
 
-    # Lấy danh sách sản phẩm đã mua
     order_items = DonHangItem.objects.filter(don_hang__customer=user, don_hang__payment_status='PAID').select_related('product')
-    # Xử lý trường hợp product hoặc ten_san_pham có thể null
     products_bought = list(set(
         item.ten_san_pham if item.ten_san_pham else (item.product.name if item.product else "Sản phẩm không xác định")
         for item in order_items
@@ -1110,7 +1057,7 @@ def user_info(request):
         'products_bought': products_bought,
     }
     return render(request, 'app/user_info.html', context)
-#------------------------------------------------#
+
 @staff_member_required
 def view_order(request, order_id):
     order = get_object_or_404(DonHang, id=order_id, payment_status='PAID')
@@ -1122,23 +1069,18 @@ def view_order(request, order_id):
 
 @staff_member_required
 def export_order_pdf(request, order_id):
-    # Lấy đơn hàng đã thanh toán
     order = get_object_or_404(DonHang, id=order_id, payment_status='PAID')
     items = order.items.all()
 
-    # Chuẩn bị buffer PDF
     buffer = io.BytesIO()
 
-    # Đăng ký font DejaVuSans
     font_path = os.path.join(settings.BASE_DIR, 'app', 'static', 'app', 'fonts', 'DejaVuSans.ttf')
     pdfmetrics.registerFont(TTFont('DejaVuSans', font_path))
 
-    # Tạo canvas PDF
     p = canvas.Canvas(buffer, pagesize=A4)
     width, height = A4
     p.setFont("DejaVuSans", 10)
 
-    # Thông tin đơn hàng
     p.drawString(2 * cm, height - 2 * cm, "HÓA ĐƠN BÁN HÀNG")
     p.drawString(2 * cm, height - 3 * cm, f"Mã Đơn Hàng: {order.id}")
     p.drawString(2 * cm, height - 3.5 * cm, f"Khách Hàng: {order.full_name}")
@@ -1146,7 +1088,6 @@ def export_order_pdf(request, order_id):
     p.drawString(2 * cm, height - 4.5 * cm, f"Số Điện Thoại: {order.phone}")
     p.drawString(2 * cm, height - 5 * cm, f"Ngày Đặt: {order.created_at.strftime('%d/%m/%Y %H:%M')}")
 
-    # Danh sách sản phẩm
     y = height - 7 * cm
     p.drawString(2 * cm, y, "Danh Sách Sản Phẩm:")
     y -= 0.5 * cm
@@ -1159,15 +1100,75 @@ def export_order_pdf(request, order_id):
             p.setFont("DejaVuSans", 10)
             y = height - 2 * cm
 
-    # Tổng kết
     y -= 0.5 * cm
     p.drawString(2 * cm, y, f"Giảm Giá: {order.discount_applied:,} VND")
     y -= 0.5 * cm
     p.drawString(2 * cm, y, f"Tổng Tiền: {order.total_amount:,} VND")
 
-    # Kết thúc
     p.showPage()
     p.save()
 
     buffer.seek(0)
     return FileResponse(buffer, as_attachment=True, filename=f"hoa_don_{order.id}.pdf")
+@login_required
+def upload_product(request):
+    if request.method == 'POST':
+        form = ProductUploadForm(request.POST, request.FILES)
+        if form.is_valid():
+            product = form.save(commit=False)
+            product.seller = request.user
+            product.save()
+            form.save_m2m()
+            return redirect('my_uploaded_products')
+    else:
+        form = ProductUploadForm()
+
+    cartItems = get_cart_items(request)
+    return render(request, 'app/upload_product.html', {'form': form, 'cartItems': cartItems})
+
+@login_required
+def my_uploaded_products(request):
+    products = Product.objects.filter(seller=request.user)
+    purchase_data = {}
+
+    for product in products:
+        sold = DonHangItem.objects.filter(product=product, don_hang__payment_status='PAID').aggregate(Sum('quantity'))['quantity__sum'] or 0
+        purchase_data[product.id] = sold
+
+    return render(request, 'app/my_uploaded_products.html', {
+        'products': products,
+        'purchase_data': purchase_data,
+        'cartItems': get_cart_items(request)
+    })
+@login_required
+def edit_product(request, product_id):
+    product = get_object_or_404(Product, id=product_id, seller=request.user)
+
+    if request.method == 'POST':
+        form = ProductUploadForm(request.POST, request.FILES, instance=product)
+        if form.is_valid():
+            form.save()
+            return redirect('my_uploaded_products')
+    else:
+        form = ProductUploadForm(instance=product)
+
+    return render(request, 'app/edit_product.html', {'form': form})
+@login_required
+def delete_product(request, product_id):
+    product = get_object_or_404(Product, id=product_id, seller=request.user)
+
+    if request.method == 'POST':
+        product.delete()
+        return redirect('my_uploaded_products')
+@login_required
+def notification_list(request):
+    notifications = Notification.objects.filter(user=request.user).order_by('-created_at')
+    notifications.update(is_read=True)
+
+    for n in notifications:
+        print("---- NOTI ----")
+        print("Title:", n.title)
+        print("Message:", n.message)
+        print("Created at:", n.created_at)
+
+    return render(request, 'app/notification_list.html', {'notifications': notifications})

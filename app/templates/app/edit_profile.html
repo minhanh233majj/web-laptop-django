@@ -1,0 +1,11 @@
+{% extends 'app/base.html' %}
+{% block edit_profile %}
+<div class="profile-edit-form">
+  <h2>Chỉnh sửa thông tin người dùng: {{ user.username }}</h2>
+  <form method="POST">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit" class="btn btn-primary">Lưu thay đổi</button>
+  </form>
+</div>
+{% endblock edit_profile %}
